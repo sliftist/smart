@@ -3,6 +3,8 @@ import { delay } from "socket-function/src/batching";
 import { exec } from "child_process";
 import { formatNumber } from "socket-function/src/formatting/format";
 
+const MAX_OFF_TIME_WITHIN_TOAST = 90 * 1000;
+
 async function showWindowsNotification(title: string, message: string) {
     // Use PowerShell to show a Windows balloon notification
     const script = `
@@ -42,9 +44,10 @@ async function main() {
     console.log("Starting toaster monitor...");
 
     let isToasting = false;
-    let toastingStartTime: number | null = null;
+    let toastingStartTime: number | undefined;
     let lastToastingDuration = 0;
-    let toastingEndTime: number | null = null;
+    let toastingEndTime: number | undefined;
+    let powerOffTime: number | undefined;
     let heatTime = 0;
     let prevTime = 0;
 
@@ -71,25 +74,36 @@ async function main() {
                 toastingStartTime = Date.now();
                 console.log("Toaster started!");
                 heatTime = 0;
-            } else if (isToasting && !nextIsToasting) {
-                // Toaster just turned off
+            }
+
+            if (nextIsToasting) {
+                powerOffTime = undefined;
+            } else if (isToasting && powerOffTime === undefined) {
+                powerOffTime = Date.now();
+            }
+
+            if (isToasting && powerOffTime !== undefined && Date.now() - powerOffTime >= MAX_OFF_TIME_WITHIN_TOAST) {
                 isToasting = false;
-                toastingEndTime = Date.now();
+                toastingEndTime = powerOffTime;
                 const duration = toastingEndTime - toastingStartTime!;
                 lastToastingDuration = duration;
                 console.log(`Toaster finished after ${formatTime(duration)}! Showing notification...`);
-                showWindowsNotification("Toaster", `Food is done! Toasted for ${formatTime(duration)} (${formatTime(heatTime)} heat, ${formatTime(duration - heatTime)} fan)`).catch(console.error);
-                toastingStartTime = null;
+                showWindowsNotification("Toaster", `Food is done! Toasted for ${formatTime(duration)} (${formatTime(heatTime)} heat, ${formatTime(duration - heatTime)} idle)`).catch(console.error);
+                toastingStartTime = undefined;
+                powerOffTime = undefined;
                 prevTime = 0;
             }
 
             let statusText: string;
-            if (nextIsToasting && toastingStartTime) {
+            if (isToasting && toastingStartTime) {
                 const duration = Date.now() - toastingStartTime;
-                statusText = `Toasting for ${formatTime(duration)} (${formatTime(heatTime)} heat, ${formatTime(duration - heatTime)} fan)`;
+                statusText = `Toasting for ${formatTime(duration)} (${formatTime(heatTime)} heat, ${formatTime(duration - heatTime)} idle)`;
+                if (powerOffTime !== undefined) {
+                    statusText += `, off for ${formatTime(Date.now() - powerOffTime)}`;
+                }
             } else if (toastingEndTime) {
                 const timeSince = Date.now() - toastingEndTime;
-                statusText = `Last toast ${formatTime(timeSince)} ago, for ${formatTime(lastToastingDuration)} (${formatTime(heatTime)} heat, ${formatTime(lastToastingDuration - heatTime)} fan)`;
+                statusText = `Last toast ${formatTime(timeSince)} ago, for ${formatTime(lastToastingDuration)} (${formatTime(heatTime)} heat, ${formatTime(lastToastingDuration - heatTime)} idle)`;
             } else {
                 statusText = `Waiting for toast`;
             }
