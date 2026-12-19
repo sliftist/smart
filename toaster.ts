@@ -3,7 +3,8 @@ import { delay } from "socket-function/src/batching";
 import { exec } from "child_process";
 import { formatNumber } from "socket-function/src/formatting/format";
 
-const MAX_OFF_TIME_WITHIN_TOAST = 90 * 1000;
+const MAX_OFF_TIME_WITH_IDLE_STATE = 10 * 1000;
+const MAX_OFF_TIME_WITHOUT_IDLE_STATE = 90 * 1000;
 
 async function showWindowsNotification(title: string, message: string) {
     // Use PowerShell to show a Windows balloon notification
@@ -50,6 +51,9 @@ async function main() {
     let powerOffTime: number | undefined;
     let heatTime = 0;
     let prevTime = 0;
+    let hasIdleState = false;
+    let wasHeating = false;
+    let droppedToIdle = false;
 
     const isOnThreshold = 5 * 1000;
     const isHeatThreshold = 100 * 1000;
@@ -74,7 +78,20 @@ async function main() {
                 toastingStartTime = Date.now();
                 console.log("Toaster started!");
                 heatTime = 0;
+                hasIdleState = false;
             }
+
+            const isHeating = currentPower > isHeatThreshold;
+            if (!nextIsToasting) {
+                droppedToIdle = false;
+            } else if (droppedToIdle && !hasIdleState) {
+                hasIdleState = true;
+                console.log(`Toaster has an idle state, so it is done once it is off for ${formatTime(MAX_OFF_TIME_WITH_IDLE_STATE)} instead of ${formatTime(MAX_OFF_TIME_WITHOUT_IDLE_STATE)}`);
+            } else if (wasHeating && !isHeating) {
+                droppedToIdle = true;
+            }
+            wasHeating = isHeating;
+            const maxOffTime = hasIdleState ? MAX_OFF_TIME_WITH_IDLE_STATE : MAX_OFF_TIME_WITHOUT_IDLE_STATE;
 
             if (nextIsToasting) {
                 powerOffTime = undefined;
@@ -82,7 +99,7 @@ async function main() {
                 powerOffTime = Date.now();
             }
 
-            if (isToasting && powerOffTime !== undefined && Date.now() - powerOffTime >= MAX_OFF_TIME_WITHIN_TOAST) {
+            if (isToasting && powerOffTime !== undefined && Date.now() - powerOffTime >= maxOffTime) {
                 isToasting = false;
                 toastingEndTime = powerOffTime;
                 const duration = toastingEndTime - toastingStartTime!;
